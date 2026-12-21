@@ -1,6 +1,6 @@
 # Security baseline for solo public projects
 
-Researched 2026-12-20 from primary sources: vendor docs, READMEs, source code and changelogs. A link follows each factual claim. "Unverified" marks a claim I could not confirm on a primary page. Snippets marked "composed" combine documented keys but were not copied whole from one page, and none of them has been run yet.
+Researched 2026-12-20 from primary sources: vendor docs, READMEs, source code and changelogs. A link follows each factual claim. "Unverified" marks a claim I could not confirm on a primary page. Snippets marked "composed" combine documented keys but were not copied whole from one page. On 2026-12-20 the snippets were run and tested while building `skills/install-security-baseline/`. Snippets the tests proved wrong are corrected in place and marked "tested". The results are in [Open questions](#open-questions-to-test-before-building-the-skill).
 
 ## Recommendation
 
@@ -66,9 +66,16 @@ Files it writes:
 
 Then it runs `scripts/apply-repo-settings.sh` when the repo has a GitHub remote.
 
-#### `.github/workflows/security.yml` (composed)
+#### `.github/workflows/security.yml` (tested)
 
-The SHAs for `actions/checkout` v7.0.1 and `zizmor-action` v0.8.1 come from the [zizmor docs][zizmor-integrations]. Replace `<sha>` entries with real SHAs (`pinact run` or `zizmor --fix=all` can fill them in), and bump `zizmor-action` to v0.9.2. A reusable workflow may stay on a tag even when SHA pinning is required ([Actions settings][gh-actions-settings]), so the OSV-Scanner call keeps `@v2.8.0`.
+The skill ships this file as `skills/install-security-baseline/templates/security.yml`. zizmor 1.33.1 reports no findings in it, including with `--persona pedantic`. Changes from the first draft:
+
+- `zizmor-action` defaults to `version: latest`, so the draft never pinned zizmor itself. The template sets `version: 1.33.1`.
+- `advanced-security: false` makes zizmor exit non-zero on findings (exit code 14 on a test workflow), so the job fails and a ruleset can require it. With the default `true`, findings only reach the Security tab.
+- The gitleaks image is pinned by digest, and the OSV-Scanner reusable workflows are pinned by commit SHA instead of a tag.
+- OSV-Scanner is pinned at v2.7.1, not v2.8.0. v2.8.0 was 3 days old, inside the baseline's own 7-day cooldown, and v2.7.1 reads the same lockfiles (see open question 1).
+- PRs use `osv-scanner-reusable-pr.yml`, which fails only on new vulnerabilities. Pushes and the weekly run use the full scan.
+- The pedantic persona asked for `concurrency`, job names and comments on permissions. The template has all three.
 
 ```yaml
 name: security
@@ -82,8 +89,13 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   gitleaks:
+    name: gitleaks
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -92,39 +104,55 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Pin the image by digest: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:<digest>
-      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose --exit-code 1
+      - name: Scan git history for secrets
+        run: >-
+          docker run --rm -v "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --verbose --exit-code 1
 
   zizmor:
+    name: zizmor
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          advanced-security: false
+          annotations: true
 
   osv-scanner:
+    if: github.event_name != 'pull_request'
     permissions:
-      actions: read
-      contents: read
-      security-events: write
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.0
+      actions: read # the reusable workflow downloads its own artifacts
+      contents: read # check out the repository
+      security-events: write # upload SARIF to the Security tab
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+
+  osv-scanner-pr:
+    if: github.event_name == 'pull_request'
+    permissions:
+      actions: read # the reusable workflow downloads its own artifacts
+      contents: read # check out the repository
+      security-events: write # upload SARIF to the Security tab
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
 ```
 
 Notes:
 
-- gitleaks runs as a binary in Docker, so no action license question comes up. gitleaks-action also needs no license on a personal account ([gitleaks-action][gitleaks-action]).
-- zizmor uploads SARIF and then exits 0 even when it has findings ([zizmor usage][zizmor-usage]). Findings block a merge only if the ruleset requires code scanning results. Otherwise they show up only in the Security tab.
-- `osv-scanner-reusable.yml` scans the whole repo on push and schedule. For PRs, Google ships `osv-scanner-reusable-pr.yml`, which fails only on new vulnerabilities ([action docs][osv-action]). Split into two jobs if PR noise matters.
+- gitleaks runs as a binary in Docker, so no action license question comes up. The v8.30.1 image runs as root and sets `safe.directory '*'`, so `git` works on the mounted checkout. gitleaks-action also needs no license on a personal account ([gitleaks-action][gitleaks-action]).
+- With `advanced-security: true` (the action's default), zizmor uploads SARIF and then exits 0 even when it has findings ([zizmor usage][zizmor-usage]). The template turns that off so the job fails instead.
+- `osv-scanner-reusable.yml` scans the whole repo on push and schedule. For PRs, `osv-scanner-reusable-pr.yml` fails only on new vulnerabilities ([action docs][osv-action]). Both reusable workflows pin their inner actions by SHA, so they pass when SHA pinning is required.
 - CodeQL is not in this file. Default setup runs it with no workflow file, and switching to default setup disables any CodeQL workflow ([default setup][gh-codeql-default]).
 - Dependabot opens PRs that bump these SHAs ([keeping actions up to date][gh-dependabot-actions]). It does not raise alerts for SHA-pinned actions ([secure use][gh-actions-secure-use]), but zizmor's online `known-vulnerable-actions` audit does when a token is available ([zizmor audits][zizmor-audits]).
 
-#### `.github/dependabot.yml` (composed)
+#### `.github/dependabot.yml` (tested)
 
-The `npm` ecosystem covers pnpm v7 to v12 lockfiles. `github-actions` and `pre-commit` accept only `default-days` for cooldown ([options reference][dependabot-options]).
+The installer writes only the entries for the ecosystems it detects. Generated files for a pnpm repo and a uv repo validate against the SchemaStore `dependabot-2.0` schema, and zizmor's `dependabot-cooldown` audit passes on them. The `npm` ecosystem covers pnpm v7 to v12 lockfiles. `github-actions` and `pre-commit` accept only `default-days` for cooldown ([options reference][dependabot-options]).
 
 ```yaml
 version: 2
@@ -161,25 +189,24 @@ updates:
 
 Cooldown never delays security updates ([options reference][dependabot-options]).
 
-#### `pnpm-workspace.yaml` security keys (composed)
+#### `pnpm-workspace.yaml` security keys (tested)
 
 pnpm v11 and later keep these settings in `pnpm-workspace.yaml`. `.npmrc` only holds auth and registry settings ([pnpm settings][pnpm-settings]). Version 11 replaced `onlyBuiltDependencies` with the `allowBuilds` map ([build settings][pnpm-build]).
 
 ```yaml
 minimumReleaseAge: 10080       # 7 days. pnpm's docs suggest 10080 for a week.
-minimumReleaseAgeExclude: []
 trustPolicy: no-downgrade      # fail if a version has weaker provenance than earlier ones
 blockExoticSubdeps: true       # default in v11+, explicit here
 strictDepBuilds: true          # default in v11+, explicit here
-allowBuilds:
-  esbuild: true
 ```
+
+Tested with pnpm 12.30.1 and 10.28.1. Both read all four keys from `pnpm-workspace.yaml` without a `packages:` key. With them set, `pnpm add typescript` resolved `^7.0.2` instead of the 3-day-old 7.1.2, and `pnpm add core-js` failed with `ERR_PNPM_IGNORED_BUILDS` until the build was approved. The draft also allowed `esbuild` builds and set an empty `minimumReleaseAgeExclude`. Both are dropped: each repo approves its own builds, through `allowBuilds` on pnpm 11+ or `onlyBuiltDependencies` on pnpm 10.
 
 Setting `minimumReleaseAge` explicitly also makes `minimumReleaseAgeStrict` true ([pnpm][pnpm-supply-chain]). `trustPolicy: no-downgrade` would have caught a compromised release published without the provenance its predecessors had ([dependency resolution settings][pnpm-resolution]). CI uses `pnpm install --frozen-lockfile`.
 
-For npm repos, npm 12 blocks dependency install scripts by default and has `min-release-age` ([npm 12 changelog][npm12], [npm config definitions][npm-config]).
+For npm repos, npm 12 blocks dependency install scripts by default and has `min-release-age` ([npm 12 changelog][npm12], [npm config definitions][npm-config]). Tested: `min-release-age=7` in `.npmrc` works on npm 11.21.3 and 12.2.3, and npm 12.2.3 printed an `install-scripts` warning instead of running a dependency's postinstall.
 
-#### `pyproject.toml` additions (composed)
+#### `pyproject.toml` additions (tested)
 
 ```toml
 [tool.uv]
@@ -192,9 +219,9 @@ extend-select = ["S"]
 "tests/**" = ["S101"]
 ```
 
-`exclude-newer` accepts durations like `"1 week"` and records the resolved timestamp in `uv.lock` ([uv cooldowns][uv-cooldown]). Ruff's `S` rules are off until selected ([ruff rules][ruff-rules]). S101 (`assert`) is noise in tests. S311 (`random`) and S603/S607 (subprocess without shell) also fire often in data scripts, so add per-file ignores there only after reading the finding.
+`exclude-newer` accepts durations like `"1 week"` ([uv cooldowns][uv-cooldown]). Tested with uv 0.12.18: `uv.lock` records `exclude-newer-span = "P1W"` plus a placeholder timestamp, not a resolved date, so the window moves with each lock. With `S` selected, Ruff flagged a planted `subprocess.run(x, shell=True)` and `pickle.loads(x)`. Ruff's `S` rules are off until selected ([ruff rules][ruff-rules]). S101 (`assert`) is noise in tests. S311 (`random`) and S603/S607 (subprocess without shell) also fire often in data scripts, so add per-file ignores there only after reading the finding.
 
-#### `.pre-commit-config.yaml` (composed)
+#### `.pre-commit-config.yaml` (tested)
 
 The `gitleaks` hook runs `gitleaks git --pre-commit --redact --staged --verbose` ([hook definition][gitleaks-hooks]). Its `golang` language makes pre-commit bootstrap Go when it's missing ([pre-commit][pre-commit]). `pre-commit autoupdate --freeze` replaces the tags with SHAs ([pre-commit][pre-commit]).
 
@@ -202,25 +229,29 @@ The `gitleaks` hook runs `gitleaks git --pre-commit --redact --staged --verbose`
 default_install_hook_types: [pre-commit]
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
     hooks:
       - id: gitleaks
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.33.1
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
     hooks:
       - id: zizmor
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0 # unverified latest; run autoupdate
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
     hooks:
       - id: detect-private-key
       - id: check-added-large-files
 ```
 
-Ruff and oxlint already run through the repo's own lint command, so they are not repeated here.
+Tested with pre-commit 4.7.0 on a machine without Go: `validate-config` passes, pre-commit bootstrapped Go for the gitleaks hook, and the hook failed the commit on a staged fake Anthropic key. v6.0.0 is the latest pre-commit-hooks tag. Ruff and oxlint already run through the repo's own lint command, so they are not repeated here.
 
 prek is a Rust reimplementation that reads the same config and is used by CPython, FastAPI and Ruff, but it is still 0.x (v0.6.1) ([prek][prek]). Either tool works with this file.
 
-#### `scripts/apply-repo-settings.sh` (composed)
+#### Repository settings script (tested against the REST schema)
+
+The skill ships this as `scripts/apply-repo-settings.mjs` (Node, with `--dry-run`) instead of a bash script. Every request body below validates against the `api.github.com` OpenAPI description (github/rest-api-description, 2026-12-18), and the validator rejects a deliberately bad body. The script has not run against a live repository yet. Changes from the draft: `delete_branch_on_merge` is dropped because it is not a security setting. zizmor is removed from the `code_scanning` rule because the workflow no longer uploads zizmor SARIF. A `required_status_checks` rule requires the `gitleaks` and `zizmor` jobs instead. The script updates an existing `security-baseline` ruleset with `PUT` rather than creating a second one.
+
+The draft:
 
 Endpoints and fields come from the [repos REST docs][gh-rest-repos], [code scanning REST][gh-rest-codeql], [rules REST][gh-rest-rules] and [Actions permissions REST][gh-rest-actions-perms]. All of them need repo admin. A token with `public_repo` scope is enough for public repos.
 
@@ -269,10 +300,10 @@ EOF
 Notes:
 
 - The `pull_request` rule with zero approvals matches the rule in your global CLAUDE.md that nothing goes straight to `main`. A required approval would block you, because you can't approve your own PR ([Scorecard checks][scorecard-checks]).
-- The `code_scanning` rule type exists on repo rulesets ([available rules][gh-available-rules]). I have not checked the exact `parameters` shape against the REST schema, and the run will show whether it is accepted. If it is rejected, drop that rule and rely on the Security tab.
+- The `code_scanning` rule type exists on repo rulesets ([available rules][gh-available-rules]). Its `parameters` shape matches the REST schema (see open question 3).
 - `sha_pinning_required` was added to repo-level Actions settings in August 2025 ([changelog][gh-sha-pinning]). It also applies to GitHub-authored actions. Once it's on, an unpinned `uses:` fails the run.
 - New personal repos already default to a read-only `GITHUB_TOKEN` ([Actions settings][gh-actions-settings]). The script sets it anyway so older repos match.
-- The script makes the repo match the baseline, so it can be re-run safely, except that the ruleset POST creates a second ruleset on re-run. The real script should `GET repos/$R/rulesets` first and `PUT` the existing one.
+- The draft's ruleset POST creates a second ruleset on re-run. The shipped script runs `GET repos/$R/rulesets` first and `PUT`s the existing one.
 
 #### `## Security` block for `CLAUDE.md` and `AGENTS.md`
 
@@ -366,7 +397,7 @@ The `if` field takes one permission rule, such as `Bash(git commit *)`. It check
 }
 ```
 
-`~/.claude/hooks/gitleaks-precommit.sh` (composed, needs `jq` and `gitleaks`):
+`~/.claude/hooks/gitleaks-precommit.sh` (composed draft, needs `jq` and `gitleaks`). The tested version is `skills/install-security-baseline/user-config/gitleaks-precommit.sh`. It also scans untracked files that git doesn't ignore, and it exits early unless the command is a `git commit`, because Claude Code runs the hook without the `if` filter when it can't split a command ([hooks][cc-hooks]).
 
 ```bash
 #!/usr/bin/env bash
@@ -398,8 +429,8 @@ exit 0
 What this hook misses ([permissions][cc-permissions], [hooks][cc-hooks]):
 
 - It only fires on Claude's Bash tool calls. Your own commits from a terminal or IDE go through the repo's pre-commit hook and push protection instead.
-- Brand-new untracked files added in the same command are in neither diff.
-- `git -C dir commit`, `sh -c 'git commit'`, a script or npm task that commits, and commits made through an MCP server don't match the `if` rule.
+- In this draft, brand-new untracked files added in the same command are in neither diff. The tested version scans them.
+- `git -C dir commit` (unverified whether the `if` rule matches it), `sh -c 'git commit'`, a script or npm task that commits, and commits made through an MCP server don't match the `if` rule.
 - The `-n` pattern also matches `-n` in a commit message. Loosen it if that gets in the way.
 
 These gaps are why CI and push protection are the real gate, and the hook is an early warning.
@@ -500,13 +531,15 @@ For lint-rules specifically: a security tier could turn on the Oxlint built-ins 
 
 ## Open questions to test before building the skill
 
-1. **pnpm's two-document lockfile.** pnpm warns that a scanner reading only the first YAML document will report no dependencies and no vulnerabilities, without failing ([pnpm supply chain][pnpm-supply-chain]). Check whether OSV-Scanner and Dependabot read a current pnpm 12 lockfile correctly. If they don't, the OSV job passes while checking nothing.
-2. **Repo push protection default** on a fresh personal public repo. The docs say off and the 2024 changelog says on. The settings script sets it either way.
-3. **The `code_scanning` ruleset parameters** against the REST schema.
-4. **Oxlint loading `eslint-plugin-no-unsanitized`** as a jsPlugin.
-5. **Whether `pull_request_target` enforcement went live** on 2026-12-02.
-6. **Whether zizmor, CodeQL and Scorecard accept the workflow lockfile** in place of SHA pins.
-7. **Whether the account Code security page** offers new-repo defaults for private vulnerability reporting, secret scanning and CodeQL.
+Answered 2026-12-20. "Tested" means run locally. "Confirmed" means read in primary docs or source, without a live run.
+
+1. **pnpm's two-document lockfile. Tested: both tools read it.** pnpm 12.30.1 writes a boot document first when `package.json` has a `packageManager` field ([lockfile docs][pnpm-lockfile]). On that file, OSV-Scanner 2.7.1 and 2.8.0 both found 19 packages, including pnpm's own binaries from the boot document, and reported the 5 known vulnerabilities in the planted `lodash@4.17.20` and `minimist@1.2.5`. Dependabot's parser has a test that decodes only the project document of a multi-document lockfile, added with pnpm 11 support on 2026-07-28, and it lists pnpm 7 to 12 as supported ([dependabot-core pnpm_lock_spec.rb][dependabot-pnpm-spec], [pnpm_package_manager.rb][dependabot-pnpm-versions]). Dependabot was not run live.
+2. **Repo push protection default. Answered from existing repos.** `andrewhcli/lint-rules` was created public on 2026-12-21 UTC and has secret scanning and push protection on. `andrewhcli/personal-site` was created private, transferred, then made public, and has both off. So a repo created public gets them, and a repo that turns public later does not. The settings script turns both on either way.
+3. **`code_scanning` ruleset parameters. Confirmed against the REST schema.** `code_scanning_tools` items take `tool`, `security_alerts_threshold` (`none`, `critical`, `high_or_higher`, `medium_or_higher`, `all`) and `alerts_threshold` (`none`, `errors`, `errors_and_warnings`, `all`). The full ruleset body, and every other request body in the settings script, validates against `api.github.com.json` from github/rest-api-description. The rule requires code scanning results for both the commit and the target ref. The script has not run against a live repo yet.
+4. **Oxlint loading `eslint-plugin-no-unsanitized`. Tested: it works.** Oxlint 1.98.0 loaded `eslint-plugin-no-unsanitized` 4.1.5 through `jsPlugins`. It flagged `el.innerHTML = html`, `insertAdjacentHTML` and `document.write` with a parameter. It did not flag `textContent` or an `innerHTML` assignment of a string literal.
+5. **`pull_request_target` enforcement. Confirmed live.** A changelog post on 2026-12-02 announced the start ([changelog][gh-prt-live]). A github/docs commit on 2026-12-15 changed the docs to say "By default, GitHub blocks the `pull_request_target` event in public repositories". The block covers public repos that were on the default policy. A repo allows the event again under Settings, Actions, Policies, or through `POST /repos/{owner}/{repo}/actions/policies` with a `restrict_action_events` rule whose `allowed_events` includes `pull_request_target`. The same policies offer `require_lockfile` and `restrict_actions_actors` rules. Not tested on a repo.
+6. **Workflow lockfile in place of SHA pins. Confirmed: partly accepted.** zizmor accepts it experimentally since v1.32.0 for `unpinned-uses` and related audits, but still flags reusable workflow calls, composite actions and Docker images. CodeQL's `actions/unpinned-tag` skips lockfile-pinned references since CodeQL CLI 2.27.1. GitHub's `sha_pinning_required` accepts the lockfile for onboarded workflows ([lockfile concept][gh-lockfile]). OpenSSF Scorecard v5.7.0 does not: lockfile support is an open PR ([scorecard#5247][scorecard-lockfile-pr]), and issue [scorecard#5533][scorecard-lockfile-issue] reports lockfile-pinned actions still flagged. The baseline stays on SHA pins.
+7. **Account Code security defaults. Confirmed from docs, not the live page.** The docs show new-repo defaults on a personal account for the dependency graph, Dependabot alerts and Dependabot security updates only. Secret scanning, private vulnerability reporting and CodeQL default setup are per repository, or through organization security configurations. Push protection for yourself is a user setting and is on by default. Andrew should glance at the live page once while doing the account checklist.
 
 ## Sources
 
@@ -597,6 +630,12 @@ Claude Code
 [gh-sha-pinning]: https://github.blog/changelog/2025-08-15-github-actions-policy-now-supports-blocking-and-sha-pinning-actions/
 [gh-prt-blocked]: https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/
 [gh-lockfile]: https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles
+[gh-prt-live]: https://github.blog/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/
+[scorecard-lockfile-pr]: https://github.com/ossf/scorecard/pull/5247
+[scorecard-lockfile-issue]: https://github.com/ossf/scorecard/issues/5533
+[dependabot-pnpm-spec]: https://github.com/dependabot/dependabot-core/blob/main/npm_and_yarn/spec/dependabot/npm_and_yarn/file_parser/pnpm_lock_spec.rb
+[dependabot-pnpm-versions]: https://github.com/dependabot/dependabot-core/blob/main/npm_and_yarn/lib/dependabot/npm_and_yarn/pnpm_package_manager.rb
+[pnpm-lockfile]: https://github.com/pnpm/pnpm.io/blob/main/docs/lockfile.md
 [gh-attestations]: https://docs.github.com/en/actions/concepts/security/artifact-attestations
 [gh-template]: https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-template-repository
 [gh-template-create]: https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template
