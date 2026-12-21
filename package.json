@@ -10,14 +10,16 @@
 		"src"
 	],
 	"scripts": {
-		"check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:skill-assets && pnpm check:rule-tests && pnpm check:examples",
+		"check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:skills && pnpm check:skill-assets && pnpm check:rule-tests && pnpm check:examples && pnpm check:security-baseline",
 		"lint": "oxlint",
 		"typecheck": "tsc --noEmit",
 		"test": "node --import ./scripts/rule-tester-setup.mjs --test \"src/**/*.test.ts\"",
+		"test:skills": "node --test \"test/**/*.test.mjs\"",
 		"sync:skill-assets": "node scripts/sync-skill-assets.mjs",
 		"check:skill-assets": "node scripts/sync-skill-assets.mjs --check",
 		"check:rule-tests": "node scripts/check-rule-tests.mjs",
-		"check:examples": "node scripts/check-examples.mjs"
+		"check:examples": "node scripts/check-examples.mjs",
+		"check:security-baseline": "node scripts/check-security-baseline.mjs"
 	},
 	"devDependencies": {
 		"@oxlint/plugins": "1.98.0",
