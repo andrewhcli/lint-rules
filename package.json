@@ -1,0 +1,32 @@
+{
+	"name": "oxlint-plugin-lint-rules",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Vendorable Oxlint rules for readable, low-slop TypeScript, combining anti-slop and guardrails.",
+	"license": "MIT",
+	"type": "module",
+	"exports": "./src/index.ts",
+	"files": [
+		"src"
+	],
+	"scripts": {
+		"check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:skill-assets && pnpm check:rule-tests && pnpm check:examples",
+		"lint": "oxlint",
+		"typecheck": "tsc --noEmit",
+		"test": "node --import ./scripts/rule-tester-setup.mjs --test \"src/**/*.test.ts\"",
+		"sync:skill-assets": "node scripts/sync-skill-assets.mjs",
+		"check:skill-assets": "node scripts/sync-skill-assets.mjs --check",
+		"check:rule-tests": "node scripts/check-rule-tests.mjs",
+		"check:examples": "node scripts/check-examples.mjs"
+	},
+	"devDependencies": {
+		"@oxlint/plugins": "1.98.0",
+		"@types/node": "26.6.12",
+		"oxlint": "1.98.0",
+		"typescript": "7.1.2"
+	},
+	"engines": {
+		"node": ">=24"
+	},
+	"packageManager": "pnpm@10.28.1"
+}
