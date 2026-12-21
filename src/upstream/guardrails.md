@@ -25,6 +25,8 @@ versions but rewritten for this repository.
   and `../walk.ts`.
 - `src/shared/walk.ts` drops `Halstead`, `halstead`, `DECISIONS`, `cyclomatic` and `lines`,
   which only the excluded metric rules used.
+- `no-comments`: the message no longer tells the reader to add an `oxlint-disable` comment;
+  it says to ask a person before keeping the comment. Agents must never add disable comments.
 
 The guardrails copy of anti-slop (`src/anti-slop/`) is not used; anti-slop comes straight from
 its own repository (see `anti-slop.md`).

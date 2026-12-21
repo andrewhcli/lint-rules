@@ -37,7 +37,7 @@ export const noCommentsRule = defineRule({
     defaultOptions: [{ allow: [...ALLOW] }],
     messages: {
       comment:
-        "Comments are banned in source. Rename the thing, split the function, or model the state so the code says this. If the note records a constraint the code cannot express, keep it and add `// oxlint-disable-next-line guardrails/no-comments` above it.",
+        "Comments are banned in source. Rename the thing, split the function, or model the state so the code says this. If the note records a constraint the code cannot express, ask a person before keeping it.",
     },
   },
   create(context) {
