@@ -1,140 +1,150 @@
 # lint-rules
 
-Oxlint rules for TypeScript that I vendor into my own projects. The main job is keeping agent-written code clean. When lint fails, the agent changes the code. It never disables a rule, adds a cast, or adds a disable comment.
+[![CI](https://github.com/andrewhcli/lint-rules/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewhcli/lint-rules/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-The plugin is one directory of TypeScript. You copy it into a repository at `tools/oxlint/lint-rules/`, register it through `jsPlugins` in `oxlint.config.ts`, and pick one of two presets. Nothing is published to npm.
+Oxlint rules that keep TypeScript readable and precisely typed, especially when a coding agent writes most of it.
 
-The rules come from two MIT-licensed projects:
+The rules catch what agents tend to produce: casts like `as unknown as T`, `unknown` leaking through function signatures, boolean flag parameters, copy-pasted functions, vague names like `handleData`, and comments that narrate the code. Every message says what is wrong and how to fix it, so an agent can fix the code instead of silencing the rule.
 
-- [anti-slop](https://github.com/dmmulroy/anti-slop) by Dillon Mulroy. Its rules reject casts, `unknown` that leaks past a boundary, and other low-evidence TypeScript.
-- [guardrails](https://github.com/JGalbss/guardrails) by Josh Galbreath. Its rules measure readability: flag arguments, cognitive complexity, near-duplicate functions, comments, and one-use functions.
+You copy the rules into your repository. There is no npm package to depend on, and you own your copy.
 
-This repository takes a subset of each, puts them in a single `lint-rules` plugin, and adds a two-tier preset. `NOTICE.md` and `src/upstream/` record the licenses and the exact upstream commits.
+## Quick start
 
-## Requirements
+You need Node 24 and a TypeScript project.
 
-- Node 24. Oxlint loads `.ts` configs and plugins through Node's type stripping, which Node 22.17 cannot do.
-- `oxlint` and `@oxlint/plugins` pinned to the same exact version. This repository tests against 1.98.0.
+### With a coding agent
 
-## Install
-
-### With the skill
-
-Copy `skills/install-lint-rules/` into the agent's skills directory, for example `~/.claude/skills/`, and ask the agent to install lint-rules in the repository. The skill asks for a tier and then runs `scripts/install.mjs`, which does four things:
-
-1. It copies the plugin to `tools/oxlint/lint-rules/`.
-2. It detects the package manager and adds `oxlint` and `@oxlint/plugins` as devDependencies at one exact version.
-3. It writes `oxlint.config.ts` when the repository has none. When the repository has a config, the script leaves it alone and the agent merges the preset into it.
-4. It adds a `## Lint` block to `CLAUDE.md` and `AGENTS.md`. The block tells agents to run lint before finishing and never to silence a rule.
-
-You can also run the script yourself from the target repository's root:
+Add the install skill to your agent:
 
 ```bash
-node ~/repos/personal/lint-rules/skills/install-lint-rules/scripts/install.mjs --tier=recommended
+npx skills add andrewhcli/lint-rules --skill install-lint-rules
 ```
 
-The flags are `--tier=recommended|strict`, `--type-aware`, `--force` to replace an existing copy, and `--skip-install` to print the install command instead of running it.
+Then ask the agent: "Install lint-rules in this repository." The skill asks which preset you want, copies the rules in, pins the Oxlint version, writes or merges `oxlint.config.ts`, and adds a short block to `CLAUDE.md` and `AGENTS.md` that tells agents to fix lint errors rather than disable rules.
 
-### By hand
+### Without an agent
 
-1. Copy `src/` without the `*.test.ts` files to `tools/oxlint/lint-rules/`. The skill's `assets/lint-rules/` directory is that copy.
-2. Install the pinned dependencies:
-
-   ```bash
-   pnpm add -D -E oxlint@1.98.0 @oxlint/plugins@1.98.0
-   ```
-
-3. Write `oxlint.config.ts`:
-
-   ```ts
-   import { defineConfig } from "oxlint";
-
-   import { recommended } from "./tools/oxlint/lint-rules/preset.ts";
-
-   export default defineConfig(recommended());
-   ```
-
-`recommended()` and `strict()` take `{ root, typeAware }`. Set `root` when the plugin lives somewhere other than `./tools/oxlint/lint-rules`. Set `typeAware: true` only when the repository runs `oxlint --type-aware` with `oxlint-tsgolint` installed.
-
-Both presets turn on the `correctness` category and set `reportUnusedDisableDirectives` to `error`. They ignore `node_modules`, agent directories such as `.claude/` and `.cursor/`, and the vendored plugin. To merge into an existing config, use the exported pieces: `jsPlugins(root)`, `ignorePatterns(root)`, `recommendedPluginRules`, `recommendedCoreRules`, `strictPluginRules`, `strictCoreRules`, `typeAwareRules` and `overrides()`.
-
-## Rules
-
-Every rule is at `error`. Plugin rules are named `lint-rules/<rule>`.
-
-### Recommended
-
-| Rule | Source | What it catches | Why |
-| --- | --- | --- | --- |
-| `flag-argument` | guardrails | A `boolean` parameter. | A caller reading `send(order, true)` has to look up what `true` means. Split the function or pass a named value. |
-| `banned-vocabulary` | guardrails | Names with words such as `handler`, `manager`, `helper` and `process`. | These words name a role, not the thing. Agents reach for them often. |
-| `similar-functions` | guardrails | Two functions whose token streams are at least 85% the same. | Copy-paste with one changed string. Merge them or pass the difference in. |
-| `cognitive-complexity` | guardrails | A function with cognitive complexity above 22. | Nested branching is hard to read. Split the function along a boundary it already has. |
-| `no-chained-type-assertions` | anti-slop | `x as unknown as T`. | The double cast throws away the type checker's evidence. |
-| `no-widen-then-assert` | anti-slop | A value widened to `unknown` and later cast back. | It is the same double cast, spread across two statements. |
-| `require-safety-comment-for-type-assertion` | anti-slop | An `as` cast without a `SAFETY:` comment. | A cast needs a stated invariant. Agents must not add casts at all. |
-| `no-unsafe-dictionary-type` | anti-slop | `Record<string, unknown>` and similar dictionaries with no value contract. | Callers get no type for the values. |
-| `no-unknown-returns` | anti-slop | A function that returns `unknown`. | It pushes parsing onto every caller. |
-| `no-unknown-type-aliases` | anti-slop | `type Payload = unknown`. | The alias hides `unknown` behind a name that looks typed. |
-| `no-object-parameters` | anti-slop | A parameter typed `object`, directly or through an alias. | `object` accepts almost anything. |
-| `no-reduce-accumulator-copy` | anti-slop | `reduce` that copies the accumulator with `Object.assign({}, acc, ...)`. | It copies the whole object on every step, which is quadratic. |
-| `no-reflect-apply` | anti-slop | `Reflect.apply`. | A direct call keeps the types. |
-| `no-reflect-get` | anti-slop | `Reflect.get`. | Property access keeps the types. |
-| `oxc/no-accumulating-spread` | built-in | `{ ...acc }` or `[...acc]` inside `reduce`. | It is the same quadratic copy in spread syntax. |
-| `eslint/max-params` | built-in | More than 3 parameters. | Long parameter lists hide a missing type. |
-| `eslint/max-depth` | built-in | Blocks nested more than 3 deep. | Deep nesting is hard to follow. |
-| `eslint/max-lines` | built-in | Files over 500 lines. | It keeps modules small enough to read in one sitting. |
-| `eslint/no-else-return` | built-in | An `else` after a `return`. | An early return reads flatter. |
-| `eslint/no-lonely-if` | built-in | An `if` as the only statement in an `else`. | `else if` says the same thing with one less level. |
-| `typescript/no-explicit-any` | built-in | `any`. | `any` turns the type checker off. |
-| `typescript/no-non-null-assertion` | built-in | `value!`. | It is a cast that skips the null check. |
-| `typescript/consistent-type-imports` | built-in | A value import used only as a type. | `import type` is erased at runtime and states the intent. |
-
-With `typeAware: true`, both tiers add `typescript/no-floating-promises`, `typescript/no-misused-promises` and `typescript/switch-exhaustiveness-check`.
-
-### Strict
-
-Strict is recommended plus these rules:
-
-| Rule | Source | What it catches | Why |
-| --- | --- | --- | --- |
-| `no-comments` | guardrails | Any comment, except tool directives and `SAFETY:`. | Agents narrate code in comments. The name or structure should carry the meaning. |
-| `single-use-function` | guardrails | A private function with one call site. | The reader has to jump to read one line. Inline it. |
-| `call-chain` | guardrails | Private functions that call private functions more than 1 level deep. | Inline the inner function into its caller. |
-| `no-module-mocking` | anti-slop | `vi.mock`, `jest.mock` and similar. | Module mocks test the wiring, not the behavior. Pass the dependency in. |
-| `no-runtime-typeof` | anti-slop | `typeof x === "string"` checks. | They narrow a value without parsing it. Parse at the boundary. |
-| `no-unknown-parameters` | anti-slop | A parameter typed `unknown`. | It leaves input unparsed. Accept a domain type. |
-| `no-known-value-widening` | anti-slop | `const x: unknown = {}`. | The annotation throws away a type the compiler already knew. |
-| `import/no-default-export` | built-in | `export default`. | Named exports keep one name per thing across files. |
-
-### Overrides
-
-Tests, `scripts/` and similar paths turn off `cognitive-complexity`, `similar-functions`, `single-use-function`, `max-depth` and `max-lines`. Config files and generated files turn off `no-comments` and `import/no-default-export`.
-
-### Left out
-
-These upstream rules are not included:
-
-- guardrails: `abc-size`, `halstead-difficulty`, `maintainability-index`, `nested-match`, `participle-function`, `suspect-of-suffix`, and the Effect rules.
-- anti-slop: `no-shape-in-symbol-names`, `require-readable-spacing`, `no-array-filter-map`, `no-conditional-empty-object-spread`, and the Effect rules.
-
-## Example
-
-[`examples/before.ts`](examples/before.ts) trips 28 rules under the strict preset. [`examples/after.ts`](examples/after.ts) is the same code written cleanly and reports nothing. `pnpm check:examples` fails when either one changes.
-
-## Development
+From the root of your repository:
 
 ```bash
+git clone --depth 1 https://github.com/andrewhcli/lint-rules /tmp/lint-rules
+node /tmp/lint-rules/skills/install-lint-rules/scripts/install.mjs --tier=recommended
+npx oxlint
+```
+
+The script copies the rules to `tools/oxlint/lint-rules/`, adds `oxlint` and `@oxlint/plugins` as exact-pinned dev dependencies with your package manager, and writes `oxlint.config.ts` if you don't have an Oxlint config yet. It never overwrites an existing config. See [Add to an existing config](#add-to-an-existing-config) for that case.
+
+| Flag | Effect |
+| --- | --- |
+| `--tier=recommended` or `--tier=strict` | Which preset to enable. Defaults to `recommended`. |
+| `--type-aware` | Also enable rules that need type information. Use it only if you run `oxlint --type-aware` with `oxlint-tsgolint` installed. |
+| `--force` | Replace an existing `tools/oxlint/lint-rules/` copy. |
+| `--skip-install` | Print the dependency install command instead of running it. |
+
+## What it catches
+
+A few lines from [`examples/before.ts`](examples/before.ts):
+
+```ts
+export function parseOrder(raw: unknown): OrderShape {
+	if (typeof raw === "string") {
+		return JSON.parse(raw) as unknown as OrderShape;
+	}
+	return raw as OrderShape;
+}
+```
+
+```text
+error lint-rules(no-unknown-parameters): Parameter `raw` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+error lint-rules(no-runtime-typeof): A `typeof` check narrows a representation without establishing its contract. Parse input at its I/O boundary, then branch on the domain value.
+error lint-rules(no-chained-type-assertions): This assertion chain discards type evidence. Keep the original precise type, or parse untrusted input at its boundary before narrowing it.
+error lint-rules(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+```
+
+The full file trips 28 rules under the strict preset. [`examples/after.ts`](examples/after.ts) is the same program with every finding fixed, and it passes.
+
+## Presets
+
+Pick one. Both set every enabled rule to `error`.
+
+| Preset | Use it when | What it adds |
+| --- | --- | --- |
+| `recommended()` | You want few false alarms. Start here. | Type-safety rules (casts, `unknown`, `any`, loose dictionaries), readability rules (boolean flags, vague names, near-duplicate functions, complexity), and size limits (3 parameters, 3 levels of nesting, 500 lines per file). |
+| `strict()` | Agents write most of the code and you want the strictest rules. | Everything in `recommended()`, plus bans on comments, functions used only once, module mocking in tests, runtime `typeof` checks, `unknown` parameters, and default exports. |
+
+Tests, scripts, config files and generated files get looser limits automatically.
+
+The [rule reference](docs/rules.md) lists every rule with what it catches, why, and its options.
+
+## Configuration
+
+### Change a preset
+
+`recommended()` and `strict()` return a normal Oxlint config. Override rules after the preset's own:
+
+```ts
+import { defineConfig } from "oxlint";
+
+import { recommended } from "./tools/oxlint/lint-rules/preset.ts";
+
+const preset = recommended();
+
+export default defineConfig({
+	...preset,
+	rules: {
+		...preset.rules,
+		"lint-rules/cognitive-complexity": ["error", { ceiling: 30 }],
+		"eslint/max-params": ["error", 4],
+	},
+});
+```
+
+Both presets accept `{ root, typeAware }`. Set `root` if you copied the rules somewhere other than `./tools/oxlint/lint-rules`.
+
+### Add to an existing config
+
+If you already have `oxlint.config.ts`, import the pieces and merge them: `jsPlugins(root)`, `ignorePatterns(root)`, `recommendedPluginRules`, `recommendedCoreRules`, `strictPluginRules`, `strictCoreRules`, `typeAwareRules` and `overrides()`. The [install skill](skills/install-lint-rules/SKILL.md) has a full merge example.
+
+A JSON config such as `.oxlintrc.json` can't import TypeScript. Convert it to `oxlint.config.ts`, or copy the rules into the JSON by hand.
+
+### Update
+
+Re-run the install script with `--force` from a newer copy of this repository. Don't edit `tools/oxlint/lint-rules/` by hand, because the next update replaces it. Put your changes in `oxlint.config.ts` instead.
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| Oxlint fails to load `oxlint.config.ts` or the plugin | Use Node 22.18 or newer. Node 24 is recommended. Oxlint loads `.ts` files through Node's built-in type stripping. |
+| Plugin errors after upgrading Oxlint | `oxlint` and `@oxlint/plugins` must be the same exact version. Upgrade them together. |
+| The type-aware rules report nothing | They only run with `oxlint --type-aware` and `oxlint-tsgolint` installed. |
+| Lint reports files in `.claude/`, `.cursor/` or the copied plugin | Use the preset's `ignorePatterns`. Both presets already ignore these. |
+
+## Contributing
+
+Issues and pull requests are welcome.
+
+```bash
+git clone https://github.com/andrewhcli/lint-rules
+cd lint-rules
 pnpm install
 pnpm check
 ```
 
-`pnpm check` runs self-lint, typecheck, the rule tests, the skill asset drift check, the sibling-test check and the example check. After any change under `src/`, run `pnpm sync:skill-assets` to regenerate `skills/install-lint-rules/assets/`.
+`pnpm check` runs self-lint, typecheck, the rule tests, and checks that the skill's copy of the rules matches `src/`. After changing anything in `src/`, run `pnpm sync:skill-assets`.
 
-The repository lints itself with `recommended()`. The files copied verbatim from anti-slop are left out of self-lint, because upstream's own code exceeds this preset's `max-params` and complexity limits and a local fork would make syncs harder. Ported files keep upstream's formatting, which is two spaces in guardrails and mixed in anti-slop. Files written here use tabs.
+Each rule in `src/rules/` needs a sibling `.test.ts` file and an entry in `src/index.ts`. [`AGENTS.md`](AGENTS.md) has the full repository conventions, and `src/upstream/` records how to sync with the source projects.
 
-To sync with upstream, follow the steps in `src/upstream/anti-slop.md` and `src/upstream/guardrails.md`.
+## Credits
+
+The rules come from two MIT-licensed projects:
+
+- [anti-slop](https://github.com/dmmulroy/anti-slop) by Dillon Mulroy provides the type-safety rules.
+- [guardrails](https://github.com/JGalbss/guardrails) by Josh Galbreath provides the readability rules.
+
+This repository picks a subset of each, combines them into one plugin, and adds the two presets. [`NOTICE.md`](NOTICE.md) and `src/upstream/` record the licenses and the exact upstream commits.
 
 ## License
 
-MIT. See `LICENSE` and `NOTICE.md`.
+[MIT](LICENSE)
