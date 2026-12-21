@@ -8,3 +8,4 @@
 - Use Node 24. Run `pnpm check` before committing.
 - Never disable a rule, lower a severity, add a cast or add a disable comment to make lint pass. Change the code.
 - Files written here use tabs.
+- Skill scripts are tested from `test/*.test.mjs`. `scripts/check-security-baseline.mjs` runs zizmor over the files `install-security-baseline` writes, through `uvx` or `pipx`.

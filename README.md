@@ -121,6 +121,16 @@ Re-run the install script with `--force` from a newer copy of this repository. D
 | The type-aware rules report nothing | They only run with `oxlint --type-aware` and `oxlint-tsgolint` installed. |
 | Lint reports files in `.claude/`, `.cursor/` or the copied plugin | Use the preset's `ignorePatterns`. Both presets already ignore these. |
 
+## Security baseline
+
+A second skill, `install-security-baseline`, sets up a public repository's security defaults. It adds a CI workflow that runs gitleaks, zizmor and OSV-Scanner, Dependabot with a 7-day cooldown, a pre-commit secret scan, and a 7-day delay on new package versions for pnpm, npm or uv. A separate script turns on GitHub's secret scanning, push protection, CodeQL, private vulnerability reporting and a ruleset on the default branch, after it prints every call for you to approve.
+
+```bash
+npx skills add andrewhcli/lint-rules --skill install-security-baseline
+```
+
+Then ask the agent: "Add the security baseline to this repository." [skills/install-security-baseline/README.md](skills/install-security-baseline/README.md) also has the one-time GitHub account checklist and optional Claude Code settings for your machine.
+
 ## Contributing
 
 Issues and pull requests are welcome.
